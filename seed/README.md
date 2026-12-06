@@ -2,7 +2,7 @@
 
 Not yet decided. Two different kinds of data will eventually live here, and they're deliberately NOT the same thing:
 
-- **Reference/lookup data the app needs to function** (roles, provinces, etc.) — this should become its own versioned Flyway migration (`migrations/V*__...sql`), not a file in this folder, since the app breaking without it existing makes it a schema-level concern.
+- **Reference/lookup data the app needs to function** (roles, provinces, etc.) — this belongs in a versioned Flyway migration (`migrations/V*__...sql`), not a file in this folder, since the app breaking without it existing makes it a schema-level concern. Roles and permissions are done: `V38__roles_and_permissions.sql`. Provinces and the other `ref.*` lists are still data only.
 - **Fake dev/test data** (sample farmers, test accounts) — this is what actually belongs in this folder. Run manually/locally, never applied automatically by Flyway or CI.
 
 ## What's here
