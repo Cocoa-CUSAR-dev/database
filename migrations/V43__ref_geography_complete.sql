@@ -36,8 +36,10 @@ CREATE TEMP TABLE geo_subdistrict (
     zipcode text NOT NULL
 ) ON COMMIT DROP;
 
--- A name without its leading "province / district / subdistrict" word.
-CREATE FUNCTION pg_temp.geo_name(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+-- A name without its leading "province / district / subdistrict" word. OR
+-- REPLACE: Flyway runs every migration on one connection, and V44 defines
+-- the same function in this session's pg_temp again.
+CREATE OR REPLACE FUNCTION pg_temp.geo_name(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
     SELECT btrim(regexp_replace(btrim(coalesce(name, '')),
                                 '^(จังหวัด|อำเภอ|เขต|ตำบล|แขวง|จ\.|อ\.|ต\.)\s*', ''))
 $$;

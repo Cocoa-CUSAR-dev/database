@@ -5,8 +5,8 @@
 -- rows next to the real lists:
 --   3 provinces (ids aaaaaaaa-...) with the same names as real ones
 --     (เชียงใหม่, เชียงราย, ลำพูน),
---   3 districts (bbbbbbbb-...) and 5 subdistricts (cccccccc-...), some of
---     them under the wrong district.
+--   3 districts (bbbbbbbb-...) and the subdistricts under them, some of
+--     which do not exist there (ต.คลองวาฬ is in ประจวบคีรีขันธ์).
 -- Users in those provinces could only register through the samples, so
 -- people, farms, hubs and stations may point at them.
 --
@@ -19,14 +19,20 @@
 --    has all three, its district and province are then set from its
 --    subdistrict, so the three agree.
 -- 3. The sample rows are deleted.
--- A sample row that something points at but that has no real match stops
--- the migration (nothing is changed): fix that row by hand, then re-run.
+--
+-- A sample subdistrict with no single real match (no such name in the
+-- province, or more than one) that something points at is not guessed: it
+-- is kept, moved under the real district its sample district matches, and
+-- listed in a NOTICE for the team to tidy by hand. One with no match that
+-- nothing points at is deleted. A sample province or district that
+-- something points at with no real match stops the migration (nothing is
+-- changed).
 --
 -- Answers stored as JSON in form.response are not rewritten: they keep the
 -- id they were given.
 -- =============================================================================
 
-CREATE FUNCTION pg_temp.geo_name(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
+CREATE OR REPLACE FUNCTION pg_temp.geo_name(name text) RETURNS text LANGUAGE sql IMMUTABLE AS $$
     SELECT btrim(regexp_replace(btrim(coalesce(name, '')),
                                 '^(จังหวัด|อำเภอ|เขต|ตำบล|แขวง|จ\.|อ\.|ต\.)\s*', ''))
 $$;
@@ -106,6 +112,61 @@ WHERE sp.id NOT IN (SELECT old_id FROM moved_subdistrict)
 GROUP BY sp.id
 HAVING count(*) = 1;
 
+-- ---- sample subdistricts kept: no single real match, but in use -------------
+
+CREATE TEMP TABLE referenced_subdistrict (id uuid PRIMARY KEY) ON COMMIT DROP;
+
+DO $$
+DECLARE
+    col record;
+BEGIN
+    FOR col IN
+        SELECT c.table_schema, c.table_name
+        FROM information_schema.columns c
+        JOIN information_schema.tables t
+          ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE t.table_type = 'BASE TABLE'
+          AND c.table_schema NOT IN ('ref', 'pg_catalog', 'information_schema')
+          AND c.table_schema NOT LIKE 'pg_temp%'
+          AND c.column_name = 'subdistrict_id'
+          AND c.udt_name = 'uuid'
+    LOOP
+        EXECUTE format(
+            'INSERT INTO referenced_subdistrict SELECT DISTINCT x.subdistrict_id FROM %I.%I x'
+            ' WHERE x.subdistrict_id IN (SELECT id FROM sample_subdistrict)'
+            ' ON CONFLICT DO NOTHING',
+            col.table_schema, col.table_name
+        );
+    END LOOP;
+END $$;
+
+CREATE TEMP TABLE kept_subdistrict ON COMMIT DROP AS
+SELECT sp.id, sp.name_th, sp.district_id
+FROM sample_subdistrict_place sp
+WHERE sp.id NOT IN (SELECT old_id FROM moved_subdistrict)
+  AND sp.id IN (SELECT id FROM referenced_subdistrict)
+  AND sp.district_id NOT IN (SELECT id FROM sample_district);
+
+UPDATE ref.subdistrict_constant s
+SET district_id = k.district_id
+FROM kept_subdistrict k
+WHERE s.subdistrict_id = k.id;
+
+-- Kept rows stay where they are: the reference pass below leaves them alone,
+-- but still sets district and province from them.
+INSERT INTO moved_subdistrict (old_id, new_id) SELECT id, id FROM kept_subdistrict;
+
+DO $$
+DECLARE
+    names text;
+BEGIN
+    SELECT string_agg(k.name_th || ' (' || k.id || ')', ', ' ORDER BY k.name_th) INTO names
+    FROM kept_subdistrict k;
+    IF names IS NOT NULL THEN
+        RAISE NOTICE 'V44: sample subdistricts kept, in use but with no single real match: %', names;
+    END IF;
+END $$;
+
 -- ---- move every reference, then delete the samples --------------------------
 
 DO $$
@@ -176,6 +237,8 @@ BEGIN
     END LOOP;
 END $$;
 
-DELETE FROM ref.subdistrict_constant WHERE subdistrict_id IN (SELECT id FROM sample_subdistrict);
+DELETE FROM ref.subdistrict_constant
+WHERE subdistrict_id IN (SELECT id FROM sample_subdistrict)
+  AND subdistrict_id NOT IN (SELECT id FROM kept_subdistrict);
 DELETE FROM ref.district_constant WHERE district_id IN (SELECT id FROM sample_district);
 DELETE FROM ref.province_constant WHERE province_id IN (SELECT id FROM sample_province);
