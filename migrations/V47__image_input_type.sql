@@ -10,7 +10,8 @@
 --     the storage.file id,
 --   - LINE chat keeps skipping the question (it has no photo flow yet).
 --
--- V41 is taken by feat/system-log, so this is V42.
+-- V47: V41-V46 are already taken on dev (V46 is the processing-station geo
+-- change, database#60).
 --
 -- Idempotent: only changes rows that are still VARCHAR.
 
